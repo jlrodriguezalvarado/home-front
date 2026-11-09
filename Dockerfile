@@ -7,7 +7,7 @@
 #   docker build --build-arg FRONT_DIST_PATH=dist/home-manager/browser \
 #     -t registry.example.com/home/web:$(git rev-parse --short HEAD) .
 
-FROM nginx:1.27-alpine
+FROM nginx:1.30.6-alpine
 
 ARG FRONT_DIST_PATH=dist/home-manager/browser
 
