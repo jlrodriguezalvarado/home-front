@@ -16,6 +16,7 @@ export class PwaUpdateService {
   private readonly toast = inject(ToastService);
   private readonly i18n = inject(I18nService);
   private reloadScheduled = false;
+  private reloading = false;
   private refreshInProgress = false;
   private initialized = false;
   readonly online = signal(typeof navigator === 'undefined' || navigator.onLine);
@@ -47,8 +48,7 @@ export class PwaUpdateService {
     this.swUpdate.versionUpdates
       .pipe(filter((event): event is VersionReadyEvent => event.type === 'VERSION_READY'))
       .subscribe(() => {
-        this.updateAvailable.set(true);
-        this.scheduleReload();
+        this.notifyAndReload();
       });
   }
 
@@ -62,16 +62,14 @@ export class PwaUpdateService {
         await this.forceServiceWorkerCheck();
         const hasUpdate = await this.swUpdate.checkForUpdate();
         if (hasUpdate) {
-          this.toast.info(this.i18n.t('updatingApp'));
-          await this.swUpdate.activateUpdate();
-          location.reload();
+          this.toast.show(this.i18n.t('updatingApp'), 'success', RELOAD_DELAY_MS);
+          await this.activateAndReload();
           return;
         }
       }
-      location.reload();
+      this.reloadPage();
     } catch {
-      this.toast.error(this.i18n.t('refreshFailed'));
-      this.refreshInProgress = false;
+      this.reloadPage();
     }
   }
 
@@ -81,8 +79,11 @@ export class PwaUpdateService {
     }
     try {
       await this.forceServiceWorkerCheck();
-      await this.swUpdate.checkForUpdate();
+      const hasUpdate = await this.swUpdate.checkForUpdate();
       this.lastCheckedAt.set(new Date());
+      if (hasUpdate) {
+        this.notifyAndReload();
+      }
     } catch {
       // Ignore transient network errors during background checks
     }
@@ -96,14 +97,35 @@ export class PwaUpdateService {
     await registration?.update();
   }
 
-  private scheduleReload(): void {
+  private notifyAndReload(): void {
     if (this.reloadScheduled) {
       return;
     }
     this.reloadScheduled = true;
-    this.toast.show(this.i18n.t('updatingApp'), 'info', RELOAD_DELAY_MS);
+    this.updateAvailable.set(true);
+    this.toast.show(this.i18n.t('updatingApp'), 'success', RELOAD_DELAY_MS + 1500);
     setTimeout(() => {
-      void this.swUpdate.activateUpdate().then(() => location.reload());
+      void this.activateAndReload();
     }, RELOAD_DELAY_MS);
+  }
+
+  private async activateAndReload(): Promise<void> {
+    const fallbackReload = setTimeout(() => this.reloadPage(), 1500);
+    try {
+      await this.swUpdate.activateUpdate();
+    } catch {
+      // Reload even if activation fails so the new build is not stuck behind a waiting worker.
+    } finally {
+      clearTimeout(fallbackReload);
+      this.reloadPage();
+    }
+  }
+
+  private reloadPage(): void {
+    if (this.reloading) {
+      return;
+    }
+    this.reloading = true;
+    location.reload();
   }
 }

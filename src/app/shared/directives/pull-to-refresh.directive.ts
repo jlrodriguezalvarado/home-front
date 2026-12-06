@@ -43,21 +43,18 @@ export class PullToRefreshDirective implements OnInit, OnDestroy {
     if (!this.appPullToRefresh) {
       return;
     }
-    const host = this.el.nativeElement;
-    this.renderer.setStyle(host, 'overscroll-behavior-y', 'contain');
     this.createIndicator();
-    host.addEventListener('touchstart', this.touchStartHandler, { passive: true });
-    host.addEventListener('touchmove', this.touchMoveHandler, { passive: false });
-    host.addEventListener('touchend', this.touchEndHandler, { passive: true });
-    host.addEventListener('touchcancel', this.touchEndHandler, { passive: true });
+    document.addEventListener('touchstart', this.touchStartHandler, { passive: true, capture: true });
+    document.addEventListener('touchmove', this.touchMoveHandler, { passive: false, capture: true });
+    document.addEventListener('touchend', this.touchEndHandler, { passive: true, capture: true });
+    document.addEventListener('touchcancel', this.touchEndHandler, { passive: true, capture: true });
   }
 
   ngOnDestroy(): void {
-    const host = this.el.nativeElement;
-    host.removeEventListener('touchstart', this.touchStartHandler);
-    host.removeEventListener('touchmove', this.touchMoveHandler);
-    host.removeEventListener('touchend', this.touchEndHandler);
-    host.removeEventListener('touchcancel', this.touchEndHandler);
+    document.removeEventListener('touchstart', this.touchStartHandler, true);
+    document.removeEventListener('touchmove', this.touchMoveHandler, true);
+    document.removeEventListener('touchend', this.touchEndHandler, true);
+    document.removeEventListener('touchcancel', this.touchEndHandler, true);
     this.indicator?.remove();
   }
 
@@ -126,7 +123,10 @@ export class PullToRefreshDirective implements OnInit, OnDestroy {
 
   private canPullFromTarget(target: EventTarget | null): boolean {
     const host = this.el.nativeElement;
-    let node = target as HTMLElement | null;
+    if (!(target instanceof Node) || !host.contains(target)) {
+      return false;
+    }
+    let node: HTMLElement | null = target instanceof HTMLElement ? target : target.parentElement;
     while (node && host.contains(node)) {
       if (this.isScrollable(node) && node.scrollTop > 1) {
         return false;
@@ -183,11 +183,7 @@ export class PullToRefreshDirective implements OnInit, OnDestroy {
     this.renderer.setProperty(this.labelEl, 'textContent', this.i18n.t('pullToRefresh'));
     this.renderer.appendChild(this.indicator, this.iconEl);
     this.renderer.appendChild(this.indicator, this.labelEl);
-    this.renderer.insertBefore(
-      this.el.nativeElement,
-      this.indicator,
-      this.el.nativeElement.firstChild
-    );
+    this.renderer.appendChild(document.body, this.indicator);
   }
 
   private updateIndicator(): void {
