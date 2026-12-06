@@ -7,7 +7,6 @@ import { AuthService } from '../auth/auth.service';
 import { ChatSessionService } from '../../features/chat/services/chat-session.service';
 import { NotificationsSessionService } from '../notifications/notifications-session.service';
 import { ChatNotificationService } from '../../features/chat/services/chat-notification.service';
-import { PullToRefreshDirective } from '../../shared/directives/pull-to-refresh.directive';
 import { DialogEscapeDirective } from '../../shared/directives/dialog-escape.directive';
 import { NotificationPanelComponent } from '../../shared/components/notification-panel.component';
 import { UserProfileMenuComponent } from '../../shared/components/user-profile-menu.component';
@@ -26,7 +25,6 @@ interface NavItem {
     RouterOutlet,
     RouterLink,
     RouterLinkActive,
-    PullToRefreshDirective,
     NotificationPanelComponent,
     UserProfileMenuComponent,
     DialogEscapeDirective,

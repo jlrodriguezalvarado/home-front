@@ -6,10 +6,11 @@ import { ChatNotificationService } from './features/chat/services/chat-notificat
 import { NotificationsSessionService } from './core/notifications/notifications-session.service';
 import { ToastContainerComponent } from './shared/components/toast-container.component';
 import { ConfirmDialogComponent } from './shared/components/confirm-dialog.component';
+import { PullToRefreshDirective } from './shared/directives/pull-to-refresh.directive';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, ToastContainerComponent, ConfirmDialogComponent],
+  imports: [RouterOutlet, ToastContainerComponent, ConfirmDialogComponent, PullToRefreshDirective],
   templateUrl: './app.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './app.component.scss',
