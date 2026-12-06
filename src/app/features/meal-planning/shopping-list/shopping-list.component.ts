@@ -8,8 +8,13 @@ import {
 } from '@angular/core';
 
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { catchError, forkJoin, map, of } from 'rxjs';
 import { WeeklyMenuRepository } from '../repositories/weekly-menu.repository';
 import { ShoppingList, ShoppingListItem } from '../models/meal-planning.models';
+import { Product } from '../../../core/models/shopping.models';
+import { ProductRepository } from '../../products/product.repository';
+import { CartService } from '../../shopping/cart.service';
+import { normalizeQuantityForUnit } from '../../shopping/utils/presentation-unit.utils';
 import { I18nService } from '../../../core/i18n/i18n.service';
 import { ToastService } from '../../../shared/services/toast.service';
 import { LoadingStateComponent } from '../../../shared/components/loading-state.component';
@@ -32,11 +37,15 @@ interface CommerceGroup {
 export class ShoppingListComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   repo = inject(WeeklyMenuRepository);
+  private readonly productRepo = inject(ProductRepository);
+  private readonly cart = inject(CartService);
   i18n = inject(I18nService);
   toast = inject(ToastService);
   shoppingList = signal<ShoppingList | null>(null);
   loading = signal(false);
   error = signal(false);
+  addingAll = signal(false);
+  private readonly addingProductIds = signal<Set<string>>(new Set());
   groupedItems = computed(() => this.groupByCommerce(this.shoppingList()?.items ?? []));
 
   ngOnInit() {
@@ -77,6 +86,35 @@ export class ShoppingListComponent implements OnInit {
     }));
   }
 
+  isAdding(productId: string): boolean {
+    return this.addingAll() || this.addingProductIds().has(productId);
+  }
+
+  addItemToCart(item: ShoppingListItem) {
+    if (this.isAdding(item.productId)) return;
+    this.addingProductIds.update((ids) => new Set(ids).add(item.productId));
+    this.productRepo.get(item.productId).subscribe({
+      next: (product) => {
+        const added = this.pushToCart(item, product);
+        if (added) this.toast.success(this.i18n.t('addToCart'));
+        else this.toast.error(this.i18n.lang() === 'en' ? 'Could not add to cart' : 'No se pudo añadir al carrito');
+        this.finishAdding(item.productId);
+      },
+      error: () => {
+        this.toast.error(this.i18n.lang() === 'en' ? 'Could not add to cart' : 'No se pudo añadir al carrito');
+        this.finishAdding(item.productId);
+      },
+    });
+  }
+
+  addGroupToCart(items: ShoppingListItem[]) {
+    this.addItemsToCart(items);
+  }
+
+  addAllToCart() {
+    this.addItemsToCart(this.shoppingList()?.items ?? []);
+  }
+
   printList() {
     window.print();
   }
@@ -108,5 +146,52 @@ export class ShoppingListComponent implements OnInit {
 
   recipeUsageText(recipes: { recipeName: string; quantity: string }[]): string {
     return recipes.map((r) => `${r.recipeName} (${r.quantity})`).join(', ');
+  }
+
+  private addItemsToCart(items: ShoppingListItem[]) {
+    if (!items.length || this.addingAll()) return;
+    this.addingAll.set(true);
+    forkJoin(
+      items.map((item) =>
+        this.productRepo.get(item.productId).pipe(
+          map((product) => ({ item, product })),
+          catchError(() => of(null)),
+        ),
+      ),
+    ).subscribe((results) => {
+      let added = 0;
+      for (const result of results) {
+        if (result && this.pushToCart(result.item, result.product)) added += 1;
+      }
+      this.addingAll.set(false);
+      if (added > 0) {
+        this.toast.success(
+          this.i18n.lang() === 'en'
+            ? `${added} added to cart`
+            : `${added} añadidos al carrito`,
+        );
+        return;
+      }
+      this.toast.error(this.i18n.lang() === 'en' ? 'Could not add to cart' : 'No se pudo añadir al carrito');
+    });
+  }
+
+  private pushToCart(item: ShoppingListItem, product: Product): boolean {
+    const quantity = Number(String(item.totalQuantity).replace(',', '.'));
+    if (!Number.isFinite(quantity) || quantity <= 0) return false;
+    const commerceId = product.commerceId?.trim() || item.commerce?.id || '';
+    const snapshot = commerceId && product.commerceId !== commerceId ? { ...product, commerceId } : product;
+    const normalized = normalizeQuantityForUnit(quantity, snapshot.presentationUnit);
+    if (normalized <= 0) return false;
+    this.cart.mergeProductQuantity(snapshot, normalized);
+    return true;
+  }
+
+  private finishAdding(productId: string) {
+    this.addingProductIds.update((ids) => {
+      const next = new Set(ids);
+      next.delete(productId);
+      return next;
+    });
   }
 }

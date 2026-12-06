@@ -12,6 +12,17 @@
       {{ i18n.t('weeklyMenu') }}
     </a>
     <div class="flex gap-sm">
+      @if (shoppingList()?.items?.length) {
+        <button
+          type="button"
+          (click)="addAllToCart()"
+          [disabled]="addingAll()"
+          class="btn-primary flex items-center gap-2 print:hidden"
+        >
+          <span class="material-symbols-outlined text-[20px]">add_shopping_cart</span>
+          {{ i18n.lang() === 'en' ? 'Add all to cart' : 'Añadir todo al carrito' }}
+        </button>
+      }
       <button (click)="printList()" class="btn-secondary flex items-center gap-2">
         <span class="material-symbols-outlined text-[20px]">print</span>
         {{ i18n.t('print') }}
@@ -49,7 +60,18 @@
           <div class="space-y-md">
             @for (group of groupedItems(); track group) {
               <div class="card-surface p-lg">
-                <div class="mb-md text-headline-md text-primary">{{ group.commerceName }}</div>
+                <div class="mb-md flex flex-wrap items-center justify-between gap-sm">
+                  <div class="text-headline-md text-primary">{{ group.commerceName }}</div>
+                  <button
+                    type="button"
+                    (click)="addGroupToCart(group.items)"
+                    [disabled]="addingAll()"
+                    class="btn-secondary flex items-center gap-1 px-3 py-2 print:hidden"
+                  >
+                    <span class="material-symbols-outlined text-[18px]">add_shopping_cart</span>
+                    {{ i18n.t('addToCart') }}
+                  </button>
+                </div>
                 <div class="space-y-sm">
                   @for (item of group.items; track item) {
                     <div class="rounded-xl border border-outline-variant p-md">
@@ -62,6 +84,15 @@
                             {{ item.totalQuantity }} {{ item.unit }}
                           </div>
                         </div>
+                        <button
+                          type="button"
+                          (click)="addItemToCart(item)"
+                          [disabled]="isAdding(item.productId)"
+                          class="btn-secondary flex h-11 w-11 items-center justify-center print:hidden"
+                          [attr.aria-label]="i18n.t('addToCart')"
+                        >
+                          <span class="material-symbols-outlined text-[20px]">add_shopping_cart</span>
+                        </button>
                       </div>
                       @if (item.recipes.length) {
                         <div class="mt-sm text-body-md text-on-surface-variant">
