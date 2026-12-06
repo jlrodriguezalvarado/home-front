@@ -196,8 +196,8 @@
                     class="input-outlined"
                   >
                     <option value="">—</option>
-                    @for (ing of ingredients(); track ing) {
-                      <option [value]="ing.id">{{ ing.name }}</option>
+                    @for (ing of ingredients(); track ing.id) {
+                      <option [ngValue]="ing.id">{{ ing.name }}</option>
                     }
                   </select>
                 </div>

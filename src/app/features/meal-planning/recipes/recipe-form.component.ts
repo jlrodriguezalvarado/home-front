@@ -1,4 +1,6 @@
 import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
   Component,
   ElementRef,
   inject,
@@ -6,7 +8,6 @@ import {
   OnInit,
   signal,
   ViewChild,
-  ChangeDetectionStrategy,
 } from '@angular/core';
 
 import {
@@ -78,6 +79,7 @@ function quantityValidator(control: AbstractControl): ValidationErrors | null {
 export class RecipeFormComponent implements OnInit, OnDestroy {
   @ViewChild('imageInput') imageInput?: ElementRef<HTMLInputElement>;
   private readonly fb = inject(FormBuilder);
+  private readonly cdr = inject(ChangeDetectorRef);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   repo = inject(RecipeRepository);
@@ -115,7 +117,7 @@ export class RecipeFormComponent implements OnInit, OnDestroy {
     const id = this.route.snapshot.paramMap.get('id');
     this.editingId.set(id);
     this.loading.set(true);
-    this.ingredientRepo.list({ is_active: true }).subscribe({
+    this.ingredientRepo.list({ is_active: true, perPage: 200 }).subscribe({
       next: (ingredients) => {
         this.ingredients.set(ingredients);
         if (id) {
@@ -217,6 +219,25 @@ export class RecipeFormComponent implements OnInit, OnDestroy {
           link: recipe.link ?? '',
           isActive: recipe.isActive,
         });
+        const knownIds = new Set(this.ingredients().map((item) => item.id));
+        const missing = recipe.ingredients
+          .filter((row) => row.ingredient.id && !knownIds.has(row.ingredient.id))
+          .map((row) => ({
+            id: row.ingredient.id,
+            name: row.ingredient.name,
+            description: '',
+            defaultProduct: row.product
+              ? {
+                  id: row.product.id,
+                  name: row.product.name,
+                  commerceId: row.product.commerce?.id ?? null,
+                }
+              : null,
+            isActive: true,
+          }));
+        if (missing.length) {
+          this.ingredients.update((items) => this.sortedIngredients([...items, ...missing]));
+        }
         this.ingredientsArray.clear();
         recipe.ingredients.forEach((row) => {
           this.ingredientsArray.push(
@@ -233,9 +254,9 @@ export class RecipeFormComponent implements OnInit, OnDestroy {
         recipe.ingredients.forEach((row, index) => {
           if (row.product?.id) this.ensureProductLoaded(row.product.id, index);
         });
-        this.ingredientsArray.controls.forEach((_, index) => this.syncIngredientRow(index));
         if (recipe.ingredients.length === 0) this.addIngredientRow();
         this.loading.set(false);
+        this.reapplyIngredientSelections();
       },
       error: () => {
         this.loading.set(false);
@@ -283,8 +304,8 @@ export class RecipeFormComponent implements OnInit, OnDestroy {
   }
 
   onIngredientsManaged(activeIngredients: Ingredient[]) {
-    this.ingredients.set(activeIngredients);
-    this.ingredientsArray.controls.forEach((_, index) => this.syncIngredientRow(index));
+    this.ingredients.set(this.sortedIngredients(activeIngredients));
+    this.reapplyIngredientSelections();
   }
 
   openCreateIngredient(rowIndex?: number) {
@@ -314,19 +335,17 @@ export class RecipeFormComponent implements OnInit, OnDestroy {
     this.closeIngredientForm();
     if (saved.isActive) {
       this.ingredients.update((items) => {
-        const index = items.findIndex((item) => item.id === saved.id);
-        if (index === -1) return [...items, saved].sort((a, b) => a.name.localeCompare(b.name));
-        return items.map((item) => (item.id === saved.id ? saved : item));
+        const withoutSaved = items.filter((item) => item.id !== saved.id);
+        return this.sortedIngredients([...withoutSaved, saved]);
       });
     } else {
       this.ingredients.update((items) => items.filter((item) => item.id !== saved.id));
     }
     if (wasCreate && rowIndex !== null && saved.isActive) {
-      this.ingredientsArray.at(rowIndex).patchValue({ ingredient: saved.id });
-      this.syncIngredientRow(rowIndex);
+      this.reapplyIngredientSelections(rowIndex, saved.id);
       return;
     }
-    this.ingredientsArray.controls.forEach((_, index) => this.syncIngredientRow(index));
+    this.reapplyIngredientSelections();
   }
 
   associatedProductName(index: number): string | null {
@@ -360,6 +379,26 @@ export class RecipeFormComponent implements OnInit, OnDestroy {
       return;
     }
     group.get('quantity')?.setValue(normalized);
+  }
+
+  private sortedIngredients(items: Ingredient[]): Ingredient[] {
+    return [...items].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }
+
+  private reapplyIngredientSelections(rowIndex?: number, ingredientId?: string) {
+    // Options must exist in the DOM before the native select can show the chosen ingredient.
+    this.cdr.detectChanges();
+    if (rowIndex !== undefined && ingredientId) {
+      const group = this.ingredientsArray.at(rowIndex);
+      group?.get('ingredient')?.setValue(ingredientId);
+      this.syncIngredientRow(rowIndex);
+      return;
+    }
+    this.ingredientsArray.controls.forEach((group, index) => {
+      const current = group.get('ingredient')?.value;
+      if (current) group.get('ingredient')?.setValue(current);
+      this.syncIngredientRow(index);
+    });
   }
 
   private syncIngredientRow(index: number) {
