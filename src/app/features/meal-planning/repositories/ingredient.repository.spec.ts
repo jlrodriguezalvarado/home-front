@@ -53,4 +53,36 @@ describe('IngredientRepository', () => {
     }]);
     expect((result as { name: string; isActive: boolean }[])[0].isActive).toBe(false);
   });
+
+  it('should follow later ingredient pages', () => {
+    let result: { name: string }[] | undefined;
+    repo.list().subscribe((res) => (result = res));
+    const first = httpMock.expectOne((r) => r.url === apiUrl(API_ENDPOINTS.mealPlanning.ingredients.list));
+    first.flush({
+      count: 2,
+      next: apiUrl('/meal-planning/ingredients/?page=2'),
+      previous: null,
+      results: [{
+        id: 'ing-1',
+        name: 'Salt',
+        description: '',
+        default_product: null,
+        is_active: true,
+      }],
+    });
+    const second = httpMock.expectOne((r) => r.url.includes('page=2'));
+    second.flush({
+      count: 2,
+      next: null,
+      previous: null,
+      results: [{
+        id: 'ing-2',
+        name: 'Pepper',
+        description: '',
+        default_product: null,
+        is_active: true,
+      }],
+    });
+    expect(result?.map((item) => item.name)).toEqual(['Salt', 'Pepper']);
+  });
 });

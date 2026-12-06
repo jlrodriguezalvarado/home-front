@@ -159,16 +159,21 @@ export class CartService {
   }
   mergeProductQuantity(product: Product, quantity: number): void {
     if (quantity <= 0) return;
-    const q = normalizeQuantityForUnit(quantity, product.presentationUnit);
+    this.ensureHydrated();
+    const snapshot = this.normalizeProduct({
+      ...product,
+      commerceId: product.commerceId?.trim() ?? '',
+    });
+    const q = normalizeQuantityForUnit(quantity, snapshot.presentationUnit);
     if (q <= 0) return;
     this._items.update((items) => {
-      const existing = items.find((i) => i.product.id === product.id);
+      const existing = items.find((i) => i.product.id === snapshot.id);
       if (existing) {
         return items.map((i) =>
-          i.product.id === product.id ? { ...i, quantity: i.quantity + q } : i,
+          i.product.id === snapshot.id ? { ...i, quantity: i.quantity + q } : i,
         );
       }
-      return [...items, { product, quantity: q, priceUpdatedAt: product.extractionDate ?? null }];
+      return [...items, { product: snapshot, quantity: q, priceUpdatedAt: snapshot.extractionDate ?? null }];
     });
     this.persist();
   }

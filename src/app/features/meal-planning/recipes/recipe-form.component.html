@@ -190,16 +190,20 @@
                       </button>
                     </div>
                   </div>
-                  <select
-                    formControlName="ingredient"
-                    (change)="onIngredientChange(i)"
-                    class="input-outlined"
-                  >
-                    <option value="">—</option>
-                    @for (ing of ingredients(); track ing.id) {
-                      <option [ngValue]="ing.id">{{ ing.name }}</option>
-                    }
-                  </select>
+                  <app-search-select
+                    [options]="ingredientSelectOptions()"
+                    [value]="row.get('ingredient')?.value || null"
+                    placeholder="—"
+                    [searchPlaceholder]="i18n.t('search')"
+                    [emptyLabel]="i18n.lang() === 'en' ? 'No ingredients found' : 'Sin ingredientes'"
+                    [clearable]="false"
+                    (valueChange)="onIngredientSelected(i, $event)"
+                  />
+                  @if (row.get('ingredient')?.touched && row.get('ingredient')?.invalid) {
+                    <p class="mt-xs text-body-md text-error">
+                      {{ i18n.lang() === 'en' ? 'Ingredient is required' : 'El ingrediente es obligatorio' }}
+                    </p>
+                  }
                 </div>
                 <div>
                   <label class="mb-xs block text-label-lg text-on-surface-variant">{{
