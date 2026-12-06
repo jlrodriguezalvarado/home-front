@@ -38,7 +38,7 @@ export class IngredientManageDialogComponent implements OnInit {
 
   load() {
     this.loading.set(true);
-    const params: Record<string, string | number | boolean> = {};
+    const params: Record<string, string | number | boolean> = { perPage: 200 };
     const search = this.searchQuery().trim();
     if (search) params['search'] = search;
     this.repo.list(params).subscribe({
