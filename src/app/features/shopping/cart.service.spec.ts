@@ -1,10 +1,10 @@
-import { TestBed } from '@angular/core/testing';
+import { fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { of, Subject } from 'rxjs';
 import { CartService } from './cart.service';
 import { CartStorageService } from './cart-storage.service';
-import { CartRepository } from './cart.repository';
+import { CartRepository, DraftCart } from './cart.repository';
 import { AuthService } from '../../core/auth/auth.service';
-import { Product } from '../../core/models/shopping.models';
+import { CartItem, Product } from '../../core/models/shopping.models';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
 
 describe('CartService', () => {
@@ -187,5 +187,130 @@ describe('CartService', () => {
     service.syncFromServer().subscribe();
     expect(cartRepo.syncCurrent).toHaveBeenCalled();
     expect(service.items().length).toBe(1);
+  });
+
+  function draftCart(items: CartItem[]): DraftCart {
+    return { id: 'draft-1', status: 'draft', filterCommerceId: null, items, updatedAt: '' };
+  }
+
+  it('keeps a deleted line gone when refresh returns the previous server cart', fakeAsync(() => {
+    authenticated = true;
+    const unitItem: CartItem = { product: unitProduct, quantity: 1, priceUpdatedAt: null };
+    const kgItem: CartItem = { product: kgProduct, quantity: 1.5, priceUpdatedAt: null };
+    const refresh$ = new Subject<{
+      cart: DraftCart;
+      updatedCount: number;
+      skippedCount: number;
+    }>();
+    cartRepo.refreshPrices.and.returnValue(refresh$.asObservable());
+    cartRepo.syncCurrent.and.returnValue(of(draftCart([kgItem])));
+    service.hydrate([unitItem, kgItem]);
+    service.refreshPricesIfNeeded().subscribe();
+    service.removeProduct(unitProduct.id);
+    refresh$.next({
+      cart: draftCart([unitItem, kgItem]),
+      updatedCount: 1,
+      skippedCount: 0,
+    });
+    refresh$.complete();
+    expect(service.items().map((item) => item.product.id)).toEqual([kgProduct.id]);
+    expect(storage.load().map((item) => item.product.id)).toEqual([kgProduct.id]);
+    tick(400);
+  }));
+
+  it('does not wipe a non-empty local cart when refresh returns no items', () => {
+    authenticated = true;
+    service.hydrate([{ product: unitProduct, quantity: 2, priceUpdatedAt: null }]);
+    service.refreshPricesIfNeeded().subscribe();
+    expect(service.items().length).toBe(1);
+    expect(service.items()[0].quantity).toBe(2);
+  });
+
+  it('updates price snapshot and priceUpdatedAt for remaining local lines', () => {
+    authenticated = true;
+    const refreshedAt = '2026-12-23T12:00:00.000Z';
+    const localItem: CartItem = { product: unitProduct, quantity: 3, priceUpdatedAt: null };
+    const refreshedProduct: Product = { ...unitProduct, originalPrice: 4.5, name: 'Bread loaf' };
+    cartRepo.refreshPrices.and.returnValue(
+      of({
+        cart: draftCart([
+          { product: refreshedProduct, quantity: 1, priceUpdatedAt: refreshedAt },
+          { product: kgProduct, quantity: 9, priceUpdatedAt: refreshedAt },
+        ]),
+        updatedCount: 1,
+        skippedCount: 0,
+      }),
+    );
+    service.hydrate([localItem]);
+    service.refreshPricesIfNeeded().subscribe();
+    expect(service.items().length).toBe(1);
+    expect(service.items()[0].product.originalPrice).toBe(4.5);
+    expect(service.items()[0].product.name).toBe('Bread loaf');
+    expect(service.items()[0].quantity).toBe(3);
+    expect(service.items()[0].priceUpdatedAt).toBe(refreshedAt);
+  });
+
+  it('does not restore a deleted line from a stale in-flight PUT and syncs the current cart', fakeAsync(() => {
+    authenticated = true;
+    const putSubjects: Subject<DraftCart>[] = [];
+    cartRepo.syncCurrent.and.callFake(() => {
+      const subject = new Subject<DraftCart>();
+      putSubjects.push(subject);
+      return subject.asObservable();
+    });
+    const unitItem: CartItem = { product: unitProduct, quantity: 1, priceUpdatedAt: null };
+    const kgItem: CartItem = { product: kgProduct, quantity: 1, priceUpdatedAt: null };
+    service.hydrate([unitItem, kgItem]);
+    service.setQuantity(kgProduct.id, 2);
+    tick(400);
+    expect(cartRepo.syncCurrent).toHaveBeenCalledTimes(1);
+    service.removeProduct(unitProduct.id);
+    putSubjects[0].next(draftCart([unitItem, { ...kgItem, quantity: 2 }]));
+    putSubjects[0].complete();
+    expect(service.items().map((item) => item.product.id)).toEqual([kgProduct.id]);
+    tick(400);
+    expect(cartRepo.syncCurrent).toHaveBeenCalledTimes(2);
+    const followUp = cartRepo.syncCurrent.calls.mostRecent().args[0] as {
+      items: { productId: string; quantity: number }[];
+    };
+    expect(followUp.items.map((item) => item.productId)).toEqual([kgProduct.apiId]);
+    putSubjects[1].next(draftCart([{ product: kgProduct, quantity: 2, priceUpdatedAt: null }]));
+    putSubjects[1].complete();
+  }));
+
+  it('keeps a local quantity change made while PUT is in flight', fakeAsync(() => {
+    authenticated = true;
+    const putSubjects: Subject<DraftCart>[] = [];
+    cartRepo.syncCurrent.and.callFake(() => {
+      const subject = new Subject<DraftCart>();
+      putSubjects.push(subject);
+      return subject.asObservable();
+    });
+    service.addProduct(unitProduct);
+    tick(400);
+    expect(cartRepo.syncCurrent).toHaveBeenCalledTimes(1);
+    service.setQuantity(unitProduct.id, 4);
+    putSubjects[0].next(draftCart([{ product: unitProduct, quantity: 1, priceUpdatedAt: null }]));
+    putSubjects[0].complete();
+    expect(service.items()[0].quantity).toBe(4);
+    tick(400);
+    expect(cartRepo.syncCurrent).toHaveBeenCalledTimes(2);
+    const followUp = cartRepo.syncCurrent.calls.mostRecent().args[0] as {
+      items: { productId: string; quantity: number }[];
+    };
+    expect(followUp.items).toEqual([{ productId: unitProduct.apiId, quantity: 4 }]);
+    putSubjects[1].next(draftCart([{ product: unitProduct, quantity: 4, priceUpdatedAt: null }]));
+    putSubjects[1].complete();
+  }));
+
+  it('replaceFromDraft still replaces the whole cart', () => {
+    service.hydrate([{ product: unitProduct, quantity: 2, priceUpdatedAt: null }]);
+    service.replaceFromDraft({
+      items: [{ product: kgProduct, quantity: 1.5, priceUpdatedAt: null }],
+      filterCommerceId: 'c1',
+    });
+    expect(service.items().length).toBe(1);
+    expect(service.items()[0].product.id).toBe(kgProduct.id);
+    expect(service.items()[0].quantity).toBe(1.5);
   });
 });

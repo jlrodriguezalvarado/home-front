@@ -32,6 +32,8 @@ export class CartService {
   private _hydrated = false;
   private _loadingFromServer = false;
   private _syncingToServer = false;
+  private _syncQueued = false;
+  private _localEpoch = 0;
   private _persistTimer: ReturnType<typeof setTimeout> | null = null;
   pricesRefreshing = signal(false);
   items = this._items.asReadonly();
@@ -181,9 +183,7 @@ export class CartService {
     const refreshedAt = priceUpdatedAt ?? updated.extractionDate ?? new Date().toISOString();
     this._items.update((items) =>
       items.map((item) => {
-        const matches =
-          item.product.id === updated.id || item.product.apiId === updated.apiId;
-        if (!matches) return item;
+        if (!this.productsMatch(item.product, updated)) return item;
         let quantity = item.quantity;
         if (!isPresentationUnitKg(updated.presentationUnit)) {
           quantity = Math.round(quantity);
@@ -229,11 +229,15 @@ export class CartService {
     if (this._items().length === 0) return of(0);
     if (this.pricesRefreshing()) return of(0);
     this.pricesRefreshing.set(true);
+    const epochAtStart = this._localEpoch;
     const source$ = this.auth.isAuthenticated()
       ? this.cartRepo.refreshPrices(false).pipe(
           tap((result) => {
-            this.applyServerCart(result.cart, { skipPersist: true });
+            this.mergeServerPricesIntoLocal(result.cart.items);
             this.persistLocal();
+            if (this._localEpoch !== epochAtStart) {
+              this.scheduleServerSync();
+            }
           }),
           map((result) => result.updatedCount),
           catchError(() => this.refreshPricesLocally()),
@@ -243,6 +247,7 @@ export class CartService {
   }
   /** Replace local cart state from a DraftCart already returned by the API. */
   replaceFromDraft(cart: { items: CartItem[]; filterCommerceId: string | null }): void {
+    this._localEpoch++;
     this.applyServerCart(cart);
   }
 
@@ -254,6 +259,8 @@ export class CartService {
     }
     this._loadingFromServer = false;
     this._syncingToServer = false;
+    this._syncQueued = false;
+    this._localEpoch++;
     this.pricesRefreshing.set(false);
     this._items.set([]);
     this._hydrated = true;
@@ -356,6 +363,7 @@ export class CartService {
   }
   private persist(): void {
     this.ensureHydrated();
+    this._localEpoch++;
     this.persistLocal();
     this.scheduleServerSync();
   }
@@ -363,7 +371,11 @@ export class CartService {
     this.storage.save(this._items());
   }
   private scheduleServerSync(): void {
-    if (!this.auth.isAuthenticated() || this._syncingToServer) return;
+    if (!this.auth.isAuthenticated()) return;
+    if (this._syncingToServer) {
+      this._syncQueued = true;
+      return;
+    }
     if (this._persistTimer != null) {
       clearTimeout(this._persistTimer);
     }
@@ -372,6 +384,8 @@ export class CartService {
   private pushToServer(): void {
     if (!this.auth.isAuthenticated() || this._syncingToServer) return;
     this._syncingToServer = true;
+    this._syncQueued = false;
+    const epochAtStart = this._localEpoch;
     const payload = {
       filterCommerceId: this.getFilterCommerceId(),
       items: this._items().map((item) => ({
@@ -381,14 +395,47 @@ export class CartService {
     };
     this.cartRepo.syncCurrent(payload).subscribe({
       next: (cart) => {
-        this.applyServerCart(cart, { skipPersist: true });
-        this.persistLocal();
+        const mutatedDuringSync = this._localEpoch !== epochAtStart;
+        if (!mutatedDuringSync) {
+          this.applyServerCart(cart, { skipPersist: true });
+          this.persistLocal();
+        }
         this._syncingToServer = false;
+        if (mutatedDuringSync || this._syncQueued) {
+          this._syncQueued = false;
+          this.scheduleServerSync();
+        }
       },
       error: () => {
         this._syncingToServer = false;
+        if (this._syncQueued || this._localEpoch !== epochAtStart) {
+          this._syncQueued = false;
+          this.scheduleServerSync();
+        }
       },
     });
+  }
+  /** Match cart lines the same way as syncProductSnapshot (local id or API id). */
+  private productsMatch(left: Product, right: Product): boolean {
+    return left.id === right.id || left.apiId === right.apiId;
+  }
+  /** Apply refreshed prices/snapshots onto lines that still exist locally. */
+  private mergeServerPricesIntoLocal(serverItems: CartItem[]): void {
+    this._items.update((items) =>
+      items.map((item) => {
+        const serverItem = serverItems.find((candidate) =>
+          this.productsMatch(item.product, candidate.product),
+        );
+        if (!serverItem) return item;
+        const product = this.normalizeProduct(serverItem.product);
+        return {
+          product,
+          quantity: item.quantity,
+          priceUpdatedAt:
+            serverItem.priceUpdatedAt ?? product.extractionDate ?? item.priceUpdatedAt ?? null,
+        };
+      }),
+    );
   }
 }
 
